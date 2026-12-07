@@ -56,3 +56,88 @@
 1. **唯一性约束**：Set 占位是内存态，Redis 重启即失效；昵称最终唯一性由 MySQL 唯一索引裁决。
 2. **历史翻查**：内存只能留最近 200 条，更早消息必须落盘才能翻查。
 3. **内存成本**：消息无限增长会撑爆内存，热冷分层把冷数据放到 MySQL 控制内存成本。
+
+## 七、完整数据流架构图（Mermaid）
+
+依据当前 app.py / services.py / config.py 实际代码绘制。实线为请求与数据写入链路，虚线为恢复/重建链路。
+
+```mermaid
+flowchart LR
+    subgraph CLIENT["浏览器（static/js/chat.js）"]
+        direction TB
+        B1["登录页<br/>POST /login（表单 nickname）"]
+        B2["发送消息<br/>POST /api/messages（JSON + Cookie token）"]
+        B3["轮询热消息，每 3 秒<br/>GET /api/messages"]
+        B4["向前翻历史页<br/>GET /api/history?before=游标id"]
+        B5["心跳 30 秒 / 登出<br/>POST /api/keep_alive · GET /logout"]
+    end
+
+    subgraph FLASK["Flask 进程：app.py 视图层 + services 服务层"]
+        direction TB
+        F1["/login 登录<br/>占位 → 落库 → 签发 token"]
+        F2["/api/messages POST 发送<br/>刷屏判定 → 写热窗口 → 入归档队列"]
+        F3["/api/messages GET 轮询<br/>读热消息 + 在线名单"]
+        F4["/api/history 历史分页<br/>只查 MySQL，不查缓存"]
+        F5["/room · keep_alive · logout<br/>活跃心跳 · token 续期 · 下线"]
+        FA["Archiver 归档线程，每 1 秒<br/>批量幂等落库，成功才移除"]
+        FS["Sweeper 清理线程，每 10 秒<br/>10 分钟无活动判离线"]
+    end
+
+    subgraph REDIS["Redis 实时状态层（可重建加速层）"]
+        direction TB
+        R1["chat:nicks · Set<br/>昵称原子占位 SADD"]
+        R2["chat:token:* · String，EX 1800<br/>登录态 · 滑动续期 GET/EXPIRE"]
+        R3["chat:spam:昵称:内容哈希 · String，EX 120<br/>刷屏判定 SET NX EX"]
+        R4["chat:hot · List，上限 200<br/>热窗口 LPUSH+LTRIM / LRANGE"]
+        R5["chat:pending · List<br/>归档队列 RPUSH / LRANGE / LREM"]
+        R6["chat:online · Set + chat:active · Hash<br/>在线名单与活跃时间"]
+    end
+
+    subgraph MYSQL["MySQL 持久事实层（不可替代）"]
+        direction TB
+        M1[("account<br/>昵称唯一，ON DUPLICATE KEY UPDATE 幂等")]
+        M2[("message<br/>幂等键唯一，历史消息")]
+        M3[("audit_log<br/>login / logout 审计")]
+    end
+
+    %% 请求进入
+    B1 --> F1
+    B2 --> F2
+    B3 --> F3
+    B4 --> F4
+    B5 --> F5
+
+    %% 登录链路
+    F1 -->|"SADD 原子占位，并发仅 1 个成功"| R1
+    F1 -->|"账号落库 + 登录审计"| M1
+    F1 -->|"SET token EX 1800，写回 Cookie"| R2
+
+    %% 发送链路：同步阶段只写 Redis
+    F2 -->|"先 GET token 校验登录"| R2
+    F2 -->|"SET NX EX 120，判定并占位"| R3
+    F2 -->|"pipeline：LPUSH + LTRIM 控 200 条"| R4
+    F2 -->|"pipeline：RPUSH 待归档"| R5
+    F2 -->|"HSET 活跃 + EXPIRE 续期"| R6
+
+    %% 读链路
+    F3 -->|"LRANGE 0..19 最近 20 条"| R4
+    F3 -->|"SMEMBERS 在线名单"| R6
+    F4 -->|"WHERE id 小于 before，游标分页"| M2
+
+    %% 心跳与登出
+    F5 -->|"校验 / 续期 token"| R2
+    F5 -->|"mark_active 上线 / mark_offline 下线"| R6
+    F5 -->|"登出写审计"| M3
+
+    %% 归档线程（异步写后落库）
+    FA -->|"LRANGE pending 0..99 取批"| R5
+    FA -->|"INSERT IGNORE 幂等键去重"| M2
+    FA -->|"归档成功后 LREM 移除"| R5
+
+    %% 清理线程
+    FS -->|"HGETALL 活跃表，超 600 秒清理"| R6
+
+    %% 恢复链路（虚线）
+    M2 -.->|"scripts/rebuild_redis.py 重建 nicks 与热 200 条"| R1
+    M2 -.->|"rebuild 回放最近 200 条"| R4
+```
