@@ -216,3 +216,12 @@
 ::-webkit-scrollbar-thumb:hover {
     background: #a8a8a8;
 }
+
+.degrade-banner {
+    background: #fff3cd;
+    color: #856404;
+    padding: 10px 20px;
+    border-bottom: 1px solid #ffeeba;
+    text-align: center;
+    font-size: 14px;
+}

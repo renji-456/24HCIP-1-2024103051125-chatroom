@@ -36,6 +36,20 @@ def _ip():
     return request.remote_addr or ""
 
 
+def _mysql_ping():
+    """探测 MySQL 是否可用，异常时返回 False。"""
+    try:
+        conn = C.get_mysql()
+        try:
+            with conn.cursor() as cur:
+                cur.execute("SELECT 1")
+        finally:
+            conn.close()
+        return True
+    except Exception:
+        return False
+
+
 def _current_nick():
     """从 Cookie 取令牌，经服务层解析出昵称。"""
     return S.resolve_token(r, request.cookies.get("token"))
@@ -61,12 +75,15 @@ def login():
     if not S.try_occupy_nickname(r, nickname):
         return jsonify({"success": False, "message": "昵称已被占用"})
 
-    # 持久层落库 + 审计（唯一约束兜底）
-    mysql = C.get_mysql()
+    # 持久层落库 + 审计（唯一约束兜底）；MySQL 不可用时降级放行
     try:
-        S.insert_account(mysql, nickname, _ip())
-    finally:
-        mysql.close()
+        mysql = C.get_mysql()
+        try:
+            S.insert_account(mysql, nickname, _ip())
+        finally:
+            mysql.close()
+    except Exception as e:
+        print("[degrade] 登录落库失败，降级放行:", e)
 
     token = S.issue_token(r, nickname)
     S.mark_active(r, nickname)
@@ -82,11 +99,14 @@ def logout():
     token = request.cookies.get("token")
     if nick:
         S.mark_offline(r, nick)
-        mysql = C.get_mysql()
         try:
-            S.insert_logout_audit(mysql, nick, _ip())
-        finally:
-            mysql.close()
+            mysql = C.get_mysql()
+            try:
+                S.insert_logout_audit(mysql, nick, _ip())
+            finally:
+                mysql.close()
+        except Exception as e:
+            print("[degrade] 退出审计失败，降级放行:", e)
     S.revoke_token(r, token)
     resp = make_response(redirect("/login"))
     resp.delete_cookie("token")
@@ -114,6 +134,7 @@ def api_messages():
             "success": True,
             "messages": S.read_hot_messages(r, 20),
             "online_users": S.list_online(r),
+            "mysql_ok": _mysql_ping(),
         })
 
     # POST：发送消息
@@ -169,18 +190,29 @@ def api_history():
         before = int(request.args.get("before", 0))
     except ValueError:
         before = 0
-    mysql = C.get_mysql()
+    rows = []
     try:
-        rows = S.read_history(mysql, before, C.PAGE_SIZE)
-    finally:
-        mysql.close()
+        mysql = C.get_mysql()
+        try:
+            rows = S.read_history(mysql, before, C.PAGE_SIZE)
+        finally:
+            mysql.close()
+    except Exception as e:
+        print("[degrade] 历史查询失败:", e)
+        return jsonify({
+            "success": True,
+            "degraded": True,
+            "messages": [],
+            "has_more": False,
+            "message": "MySQL 暂时不可用，历史消息稍后再试；实时聊天仍可正常使用。",
+        })
     items = [{
         "nickname": row["nickname"],
         "content": row["content"],
         "time": row["sent_at"].strftime("%H:%M:%S"),
         "id": row["id"],
     } for row in rows]
-    return jsonify({"success": True, "messages": items, "has_more": len(items) == C.PAGE_SIZE})
+    return jsonify({"success": True, "degraded": False, "messages": items, "has_more": len(items) == C.PAGE_SIZE})
 
 
 if __name__ == "__main__":

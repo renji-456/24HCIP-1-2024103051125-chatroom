@@ -8,6 +8,7 @@ document.addEventListener('DOMContentLoaded', function() {
     const lastMessageTime = document.getElementById('lastMessageTime');
     const historyBtn = document.getElementById('historyBtn');
     const historyStatus = document.getElementById('historyStatus');
+    const degradeBanner = document.getElementById('degradeBanner');
 
     const SPAM_WINDOW = 120; // 秒，与服务端 config.SPAM_TTL 保持一致
 
@@ -49,6 +50,9 @@ document.addEventListener('DOMContentLoaded', function() {
             })
             .then(data => {
                 if (!data) return;
+                if (degradeBanner) {
+                    degradeBanner.style.display = data.mysql_ok === false ? 'block' : 'none';
+                }
                 hotMessages = data.messages || [];
                 render();
                 updateOnlineUsers(data.online_users || []);
@@ -75,6 +79,10 @@ document.addEventListener('DOMContentLoaded', function() {
             })
             .then(data => {
                 if (!data) return;
+                if (data.degraded) {
+                    historyStatus.textContent = data.message || '历史消息暂不可用';
+                    return;
+                }
                 const items = data.messages || [];
                 const prevHeight = messagesContainer.scrollHeight;
                 const prevTop = messagesContainer.scrollTop;
