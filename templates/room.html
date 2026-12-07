@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>简易聊天室</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/chat.css') }}">
+</head>
+<body>
+    <div class="chat-container">
+        <header class="chat-header">
+            <h1>简易聊天室</h1>
+            <div class="user-info">
+                <span>欢迎, <strong id="currentUser">{{ nickname }}</strong></span>
+                <a href="/logout" class="btn btn-logout">退出</a>
+            </div>
+        </header>
+        
+        <div class="chat-main">
+            <div class="sidebar">
+                <div class="online-users">
+                    <h3>在线用户 (<span id="onlineCount">0</span>)</h3>
+                    <ul id="userList">
+                        <!-- 在线用户列表将通过JS动态加载 -->
+                    </ul>
+                </div>
+            </div>
+            
+            <div class="chat-content">
+                <div class="messages-container" id="messagesContainer">
+                    <div class="history-bar">
+                        <button type="button" id="historyBtn" class="btn btn-history">查看历史</button>
+                        <span id="historyStatus"></span>
+                    </div>
+                    <div id="messages" class="messages">
+                        <!-- 消息将通过JS动态加载 -->
+                    </div>
+                </div>
+                
+                <div class="message-input">
+                    <form id="messageForm">
+                        <input type="text" id="messageInput" 
+                               placeholder="输入消息... (120 秒内不能发送重复内容)" 
+                               autocomplete="off" maxlength="500">
+                        <button type="submit" class="btn btn-send">发送</button>
+                    </form>
+                    <div class="input-tips">
+                        <p id="lastMessageTime"></p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    
+    <script src="{{ url_for('static', filename='js/chat.js') }}"></script>
+</body>
+</html>
